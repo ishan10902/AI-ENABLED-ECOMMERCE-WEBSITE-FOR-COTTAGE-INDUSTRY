@@ -4,25 +4,41 @@ import productModel from "../models/productModel.js"
 
 const addProduct = async (req, res) => {
 
-    try{
-        const {name, description, price, category, sizes, bestseller} = req.body
+    try {
+        const { name, description, price, category, sizes, bestseller } = req.body
 
         const image1 = req.files.image1 && req.files.image1[0]
         const image2 = req.files.image2 && req.files.image2[0]
         const image3 = req.files.image3 && req.files.image3[0]
         const image4 = req.files.image4 && req.files.image4[0]
 
-        const images =[image1,image2,image3,image4].filter((item)=> item !== undefined)
+        const images = [image1, image2, image3, image4].filter((item) => item !== undefined)
 
         let imagesUrl = await Promise.all(
             images.map(async (item) => {
-                let result = await cloudinary.uploader.upload(item.path,{resource_type:'image'});
+                let result = await cloudinary.uploader.upload(item.path, { resource_type: 'image' });
                 return result.secure_url
 
 
             })
         )
 
+
+        // Customization payload (optional)
+        let customization = undefined
+        try {
+            const enabled = (req.body.customizationEnabled === 'true' || req.body.customizationEnabled === true)
+            if (enabled) {
+                const colors = (req.body.customizationColors || '').split(',').map(s => s.trim()).filter(Boolean)
+                const patterns = (req.body.customizationPatterns || '').split(',').map(s => s.trim()).filter(Boolean)
+                const maxTextLength = Number(req.body.customizationMaxTextLength) || 0
+                const allowImage = (req.body.customizationAllowImage === 'true' || req.body.customizationAllowImage === true)
+                const maskUrl = typeof req.body.customizationMaskUrl === 'string' ? req.body.customizationMaskUrl.trim() : ''
+                customization = { enabled, colors, patterns, maxTextLength, allowImage, ...(maskUrl ? { maskUrl } : {}) }
+            }
+        } catch (e) {
+            customization = undefined
+        }
 
         const productData = {
             name,
@@ -32,7 +48,8 @@ const addProduct = async (req, res) => {
             bestseller: bestseller === "true" ? true : false,
             sizes: JSON.parse(sizes),
             image: imagesUrl,
-            date: Date.now()
+            date: Date.now(),
+            ...(customization ? { customization } : {})
         }
 
         console.log(productData);
@@ -40,12 +57,12 @@ const addProduct = async (req, res) => {
         const product = new productModel(productData);
         await product.save()
 
-        res.json({success:true,message:"Product Added"})
-    }catch(error){
+        res.json({ success: true, message: "Product Added" })
+    } catch (error) {
 
         console.log(error)
 
-        res.json({success:false,message:error.message})
+        res.json({ success: false, message: error.message })
     }
 
 
@@ -58,14 +75,14 @@ const listProducts = async (req, res) => {
 
     try {
         const products = await productModel.find({});
-        res.json({success:true,products})
-        
+        res.json({ success: true, products })
+
     } catch (error) {
-        
+
         console.log(error)
 
-        res.json({success:false,message:error.message})
-        
+        res.json({ success: false, message: error.message })
+
     }
 
 }
@@ -77,14 +94,14 @@ const removeProduct = async (req, res) => {
     try {
 
         await productModel.findByIdAndDelete(req.body.id)
-        res.json({success:true,message:"Product Removed"})
-        
+        res.json({ success: true, message: "Product Removed" })
+
     } catch (error) {
 
         console.log(error)
 
-        res.json({success:false,message:error.message})
-        
+        res.json({ success: false, message: error.message })
+
     }
 
 }
@@ -94,15 +111,15 @@ const removeProduct = async (req, res) => {
 const singleProduct = async (req, res) => {
 
     try {
-        const {productId} = req.body
+        const { productId } = req.body
         const product = await productModel.findById(productId)
-        res.json({success:true,product})
-        
+        res.json({ success: true, product })
+
     } catch (error) {
         console.log(error)
 
-        res.json({success:false,message:error.message})
-        
+        res.json({ success: false, message: error.message })
+
     }
 
 }
@@ -168,4 +185,17 @@ const searchProducts = async (req, res) => {
     }
 }
 
-export { listProducts, addProduct, removeProduct, singleProduct, searchProducts }
+// Increment totalViews when a user opens a product page
+const incrementView = async (req, res) => {
+    try {
+        const { productId } = req.params
+        if (!productId) return res.status(400).json({ success: false, message: 'Missing productId' })
+        await productModel.findByIdAndUpdate(productId, { $inc: { totalViews: 1 } })
+        res.json({ success: true })
+    } catch (error) {
+        console.log(error)
+        res.json({ success: false, message: error.message })
+    }
+}
+
+export { listProducts, addProduct, removeProduct, singleProduct, searchProducts, incrementView }

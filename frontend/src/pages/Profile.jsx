@@ -2,12 +2,24 @@ import React, { useContext, useEffect, useState } from 'react'
 import { ShopContext } from '../context/ShopContext'
 import axios from 'axios'
 import { toast } from 'react-toastify'
-import { User, Mail, MapPin, Home, Package, Heart, LogOut } from 'lucide-react'
+import { User, Mail, MapPin, Home, Package, Heart, LogOut, Gift, Zap } from 'lucide-react'
 
 const Profile = () => {
   const { backendUrl, token, navigate, setToken, setCartItems } = useContext(ShopContext)
   const [loading, setLoading] = useState(true)
   const [user, setUser] = useState(null)
+  const [addrForm, setAddrForm] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    street: '',
+    city: '',
+    state: '',
+    zipcode: '',
+    country: '',
+    phone: ''
+  })
+  const [savingAddr, setSavingAddr] = useState(false)
 
   const handleOrders = () => {
     navigate('/orders')
@@ -50,6 +62,56 @@ const Profile = () => {
 
   const addresses = Array.isArray(user.addresses) ? user.addresses : []
 
+  const onAddrChange = (e) => {
+    const { name, value } = e.target
+    setAddrForm(prev => ({ ...prev, [name]: value }))
+  }
+
+  const onSaveAddress = async (e) => {
+    e.preventDefault()
+    if (!token) return
+    try {
+      setSavingAddr(true)
+      const res = await axios.post(backendUrl + '/api/user/addresses', { address: addrForm }, { headers: { token } })
+      if (res?.data?.success) {
+        const nextAddresses = Array.isArray(res.data.addresses) ? res.data.addresses : []
+        setUser(u => ({ ...u, addresses: nextAddresses }))
+        if (res.data.added) {
+          toast.success('Address saved ✅')
+          setAddrForm({ firstName: '', lastName: '', email: '', street: '', city: '', state: '', zipcode: '', country: '', phone: '' })
+        } else {
+          toast.info('This address is already saved')
+        }
+      } else {
+        toast.error(res?.data?.message || 'Failed to save address')
+      }
+    } catch (err) {
+      console.error(err)
+      toast.error(err?.response?.data?.message || err.message)
+    } finally {
+      setSavingAddr(false)
+    }
+  }
+
+  const onDeleteAddress = async (id) => {
+    if (!token || !id) return
+    try {
+      const res = await axios.delete(backendUrl + `/api/user/addresses/${id}`, { headers: { token } })
+      if (res?.data?.success) {
+        setUser(u => ({
+          ...u,
+          addresses: (Array.isArray(u?.addresses) ? u.addresses : []).filter(a => String(a._id) !== String(id))
+        }))
+        toast.success('Address deleted')
+      } else {
+        toast.error(res?.data?.message || 'Failed to delete address')
+      }
+    } catch (err) {
+      console.error(err)
+      toast.error(err?.response?.data?.message || err.message)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 flex">
       {/* Sidebar */}
@@ -64,6 +126,9 @@ const Profile = () => {
             </button>
             <button onClick={handleOrders} className="flex items-center gap-3 text-gray-700 hover:text-indigo-600 font-medium">
               <Package className="w-5 h-5" /> Orders
+            </button>
+            <button onClick={() => navigate('/spin')} className="flex items-center gap-3 text-indigo-600 hover:text-purple-700 font-medium">
+              <Zap className="w-5 h-5" /> Spin the Wheel
             </button>
           </nav>
         </div>
@@ -118,6 +183,30 @@ const Profile = () => {
             <h2 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
               <MapPin className="w-5 h-5 text-indigo-600" /> Saved Addresses
             </h2>
+
+            <form onSubmit={onSaveAddress} className="mb-5 grid gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input name="firstName" value={addrForm.firstName} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="First name" required />
+                <input name="lastName" value={addrForm.lastName} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Last name" required />
+              </div>
+              <input name="email" value={addrForm.email} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Email" type="email" required />
+              <input name="street" value={addrForm.street} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Street" required />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input name="city" value={addrForm.city} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="City" required />
+                <input name="state" value={addrForm.state} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="State" required />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input name="zipcode" value={addrForm.zipcode} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Zipcode" required />
+                <input name="country" value={addrForm.country} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Country" required />
+              </div>
+              <input name="phone" value={addrForm.phone} onChange={onAddrChange} className="border rounded-lg px-3 py-2 text-sm" placeholder="Phone" required />
+              <div className="flex justify-end">
+                <button type="submit" disabled={savingAddr} className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium disabled:opacity-60">
+                  {savingAddr ? 'Saving…' : 'Save Address'}
+                </button>
+              </div>
+            </form>
+
             {addresses.length === 0 ? (
               <div className="text-sm text-gray-500 italic">No saved addresses found.</div>
             ) : (
@@ -132,17 +221,38 @@ const Profile = () => {
                       {(addr.firstName || '') + ' ' + (addr.lastName || '')}
                     </div>
                     <div className="text-xs text-gray-600">{addr.email || ''}</div>
-                    <div className="text-xs text-gray-700 mt-2">{addr.street || ''}</div>
-                    <div className="text-xs text-gray-700">
-                      {addr.city || ''}{addr.city ? ', ' : ''}{addr.state || ''} {addr.zipcode || ''}
+                    <div className="text-sm text-gray-600">
+                      {addr.street}, {addr.city}, {addr.state} {addr.zipcode}, {addr.country}
                     </div>
-                    <div className="text-xs text-gray-700">{addr.country || ''}</div>
-                    <div className="text-xs text-gray-700">{addr.phone || ''}</div>
+                    <div className="text-sm text-gray-600"> {addr.phone}</div>
+                    {addr._id && (
+                      <div className="mt-3 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => onDeleteAddress(addr._id)}
+                          className="px-3 py-1.5 text-xs rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </div>
+        </div>
+
+        {/* Spin the Wheel CTA */}
+        <div
+          onClick={() => navigate('/spin')}
+          style={{ cursor: 'pointer', marginTop: 32, background: 'linear-gradient(135deg,#7C3AED,#EC4899)', borderRadius: 20, padding: '24px 32px', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 8px 30px rgba(124,58,237,0.3)' }}
+        >
+          <div>
+            <p style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>🎡 Weekly Spin the Wheel</p>
+            <p style={{ fontSize: 13, opacity: 0.85 }}>Spin once a week to win discounts &amp; free shipping!</p>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.25)', borderRadius: 12, padding: '10px 20px', fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap' }}>Spin Now →</div>
         </div>
       </main>
     </div>

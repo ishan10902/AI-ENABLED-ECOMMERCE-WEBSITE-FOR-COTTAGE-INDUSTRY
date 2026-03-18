@@ -25,7 +25,30 @@ const Chatbot = () => {
     const t = text.toLowerCase()
     const cat = /(handicrafts?|utensils?|kitchen|home|electronics?|furniture|clothing|apparel|shoes?|toys?|beauty|grocery|accessories?)/
     const price = /(under|below|less than)\s*[₹$]?[0-9][0-9,]*/
-    return cat.test(t) || price.test(t)
+    const verbs = /^(find|search|show|suggest|recommend|buy|purchase)\b/
+
+    // avoid routing general support/FAQ questions to product search
+    const support = /(return|refund|exchange|shipping|delivery|cod|payment|cancel|warranty|help|support|contact)/
+    if (support.test(t)) return false
+
+    const hasNumbers = /\d/.test(t)
+    const hasHyphen = /-/.test(t)
+    const wordCount = t.trim().split(/\s+/).filter(Boolean).length
+    const endsWithQuestion = /\?$/.test(t)
+
+    // allow long exact product names like "CHAKRIK NEEM Wood 7-Piece..."
+    const looksLikeExactName = !endsWithQuestion && wordCount >= 3 && (hasNumbers || hasHyphen)
+
+    // short name query (single product name)
+    const looksLikeShortName = !endsWithQuestion && wordCount <= 6
+
+    return cat.test(t) || price.test(t) || verbs.test(t) || looksLikeExactName || looksLikeShortName
+  }
+
+  const isGreeting = (text) => {
+    if (!text) return false
+    const t = text.trim().toLowerCase()
+    return /^(hi|hello|hey|hii+|hola|good\s*morning|good\s*afternoon|good\s*evening)\b/.test(t)
   }
 
   const scrollToBottomSoon = () => {
@@ -48,6 +71,14 @@ const Chatbot = () => {
     scrollToBottomSoon()
 
     try {
+      if (isGreeting(text)) {
+        setMessages(m => [...m, {
+          role: 'assistant',
+          content: 'Hi! How can I help you today? You can ask me to find products, show items under a price, or track your order.'
+        }])
+        return
+      }
+
       // 1) Conversational intents
       const isTrackMyOrder = /^\s*track\s+my\s+order\s*$/i.test(text)
       const matchTrackById = text.match(/^\s*track\s+order\s+([a-f0-9]{8,}|[a-f0-9]{24})\s*$/i)
@@ -139,7 +170,7 @@ const Chatbot = () => {
       <button
         aria-label="Open chatbot"
         onClick={onToggle}
-        className="fixed bottom-5 right-5 z-50 rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg hover:scale-110 transition h-16 w-16 flex items-center justify-center"
+        className="fixed bottom-5 right-5 z-[999] rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg hover:scale-110 transition h-16 w-16 flex items-center justify-center"
       >
         {open ? (
           <X className="w-7 h-7" />
@@ -150,7 +181,7 @@ const Chatbot = () => {
 
       {/* Chat Panel */}
       {open && (
-        <div className="fixed bottom-24 right-5 z-40 w-80 sm:w-96 max-h-[75vh] bg-white/95 backdrop-blur-xl border border-gray-200 shadow-2xl rounded-2xl flex flex-col overflow-hidden animate-fadeIn">
+        <div className="fixed bottom-24 right-5 z-[999] w-80 sm:w-96 max-h-[75vh] bg-white/95 backdrop-blur-xl border border-gray-200 shadow-2xl rounded-2xl flex flex-col overflow-hidden animate-fadeIn">
           {/* Header */}
           <div className="px-4 py-3 border-b bg-gradient-to-r from-gray-50 to-gray-100">
             <div className="font-semibold text-gray-800 text-lg">ShopAssist</div>

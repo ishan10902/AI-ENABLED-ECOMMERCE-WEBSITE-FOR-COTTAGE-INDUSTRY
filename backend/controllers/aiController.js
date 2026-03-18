@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
 import productModel from '../models/productModel.js'
 import orderModel from '../models/orderModel.js'
+import { v2 as cloudinary } from 'cloudinary'
 
 // Ensure the API key exists at server start
 const apiKey = process.env.OPENAI_API_KEY
@@ -48,6 +49,25 @@ const toNumber = (val) => {
   return Number.isFinite(num) ? num : undefined
 }
 
+const escapeRegex = (str) => {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const normalizeCategory = (queryText, extractedCategory) => {
+  const q = String(queryText || '').toLowerCase()
+  const c = typeof extractedCategory === 'string' ? extractedCategory.trim().toLowerCase() : ''
+
+  const mentionsFood = /(\bfood\b|\bfoods\b|\bgrocery\b|\bsnack\b|\bsnacks\b|\beatable\b|\bedible\b)/.test(q)
+  const catMentionsFood = /(\bfood\b|\bgrocery\b|\bsnack\b)/.test(c)
+
+  // If the user asks for food, match any common store category naming for food.
+  if (mentionsFood || catMentionsFood) {
+    return '__food__'
+  }
+
+  return extractedCategory
+}
+
 export const productAwareChat = async (req, res) => {
   try {
     const { query } = req.body || {}
@@ -77,18 +97,32 @@ No prose. No code fences. JSON only.`
     } catch (e) {
       // Fallback: naive extraction
       const lower = query.toLowerCase()
-      const priceMatch = query.match(/([₹$]?)\s*([0-9][0-9,]*)(?:\.[0-9]{1,2})?/)
-      const maxPrice = priceMatch ? toNumber(priceMatch[0]) : undefined
+      let maxPrice
+      const underMatch = lower.match(/(?:under|below|less than)\s*[₹$]?\s*([0-9][0-9,]*)(?:\.[0-9]{1,2})?/)
+      const currencyMatch = lower.match(/[₹$]\s*([0-9][0-9,]*)(?:\.[0-9]{1,2})?/)
+      if (underMatch) maxPrice = toNumber(underMatch[1])
+      else if (currencyMatch) maxPrice = toNumber(currencyMatch[1])
+
       // crude category guess: take words after 'in', 'of', or generic nouns like 'handicrafts', 'utensils'
-      const catMatch = lower.match(/(handicrafts?|utensils?|kitchen|home|electronics?|furniture|clothing|apparel|shoes?|toys?|beauty|grocery|accessories?)/)
+      const catMatch = lower.match(/(food|foods|grocery|snacks?|handicrafts?|utensils?|kitchen|home|electronics?|furniture|clothing|apparel|shoes?|toys?|beauty|accessories?)/)
       extracted = { category: catMatch ? catMatch[0] : undefined, maxPrice }
+    }
+
+    extracted = {
+      ...extracted,
+      category: normalizeCategory(query, extracted?.category)
     }
 
     // Step 2: Build Mongo query
     const queryObj = {}
     const { category, minPrice, maxPrice, sort } = extracted || {}
     if (category && typeof category === 'string') {
-      queryObj.category = { $regex: new RegExp(String(category).trim(), 'i') }
+      const trimmed = String(category).trim()
+      if (trimmed === '__food__') {
+        queryObj.category = { $regex: /(food\s*items?|food|foods|grocery|groceries|snack|snacks)/i }
+      } else {
+        queryObj.category = { $regex: new RegExp(trimmed, 'i') }
+      }
     }
     const min = toNumber(minPrice)
     const max = toNumber(maxPrice)
@@ -96,6 +130,21 @@ No prose. No code fences. JSON only.`
       queryObj.price = {}
       if (min != null) queryObj.price.$gte = min
       if (max != null) queryObj.price.$lte = max
+    }
+
+    // If no usable filters were extracted, treat the entire query as a keyword search.
+    // This enables searching by product name (e.g. "Ganesh idol", "Steel bottle", etc.).
+    const hasAnyFilter = Object.keys(queryObj).length > 0
+    if (!hasAnyFilter) {
+      const q = String(query || '').trim()
+      if (q) {
+        const safe = escapeRegex(q)
+        queryObj.$or = [
+          { name: { $regex: new RegExp(safe, 'i') } },
+          { category: { $regex: new RegExp(safe, 'i') } },
+          { description: { $regex: new RegExp(safe, 'i') } }
+        ]
+      }
     }
 
     let sortSpec = { date: -1 }
@@ -129,14 +178,30 @@ No prose. No code fences. JSON only.`
       { role: 'user', content: `Matched products (JSON): ${JSON.stringify(productSummaries).slice(0, 12000)}` }
     ]
 
-    const composeResp = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages: composeMessages,
-      temperature: 0.4,
-      max_tokens: 500
-    })
+    let reply = ''
+    try {
+      const composeResp = await openai.chat.completions.create({
+        model: 'gpt-4o-mini',
+        messages: composeMessages,
+        temperature: 0.4,
+        max_tokens: 500
+      })
+      reply = composeResp.choices?.[0]?.message?.content?.trim() || ''
+    } catch (e) {
+      // If OpenAI is unavailable (billing, key missing, etc.), fall back to a basic server-side summary.
+      if (productSummaries.length === 0) {
+        reply = 'No matching products found. Try a different category or increase your budget.'
+      } else {
+        const lines = productSummaries.slice(0, 6).map(p => `- ${p.name} (${p.category}) — ₹${p.price}`)
+        reply = `Here are some matching products:\n${lines.join('\n')}`
+      }
+    }
 
-    const reply = composeResp.choices?.[0]?.message?.content?.trim() || 'I couldn\'t find matching products. Try adjusting category or price range.'
+    if (!reply) {
+      reply = productSummaries.length === 0
+        ? 'No matching products found. Try a different category or increase your budget.'
+        : `Here are some matching products:\n${productSummaries.slice(0, 6).map(p => `- ${p.name} (${p.category}) — ₹${p.price}`).join('\n')}`
+    }
 
     return res.json({
       reply,
@@ -189,5 +254,63 @@ export const chatWithAI = async (req, res) => {
   } catch (err) {
     console.error('[AI] chatWithAI error:', err?.response?.data || err?.message || err)
     return res.status(500).json({ error: 'Failed to get AI response' })
+  }
+}
+
+export const generateDesignImage = async (req, res) => {
+  try {
+    if (!apiKey) {
+      return res.status(500).json({ success: false, message: 'OPENAI_API_KEY is not configured on the server' })
+    }
+
+    const { prompt, productName, color } = req.body || {}
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ success: false, message: 'Prompt is required' })
+    }
+
+    const safePrompt = prompt.trim().slice(0, 600)
+    const name = (typeof productName === 'string' ? productName.trim().slice(0, 80) : '')
+    const chosenColor = (typeof color === 'string' ? color.trim().slice(0, 40) : '')
+
+    const finalPrompt = `${safePrompt}\n\nDesign constraints: Create a single centered decorative design for a product${name ? ` (${name})` : ''}. Use a transparent background if possible. High contrast lines. If a dominant color is specified, prefer it: ${chosenColor || 'not specified'}. Output should look good as a printed or painted overlay.`
+
+    const imgResp = await openai.images.generate({
+      model: 'dall-e-3',
+      prompt: finalPrompt,
+      size: '1024x1024'
+    })
+
+    const first = imgResp?.data?.[0]
+    const b64 = first?.b64_json
+    const url = first?.url
+
+    let uploaded
+    if (b64) {
+      const dataUri = `data:image/png;base64,${b64}`
+      uploaded = await cloudinary.uploader.upload(dataUri, {
+        folder: 'customization_designs',
+        resource_type: 'image'
+      })
+    } else if (url) {
+      uploaded = await cloudinary.uploader.upload(url, {
+        folder: 'customization_designs',
+        resource_type: 'image'
+      })
+    } else {
+      return res.status(500).json({ success: false, message: 'AI did not return an image (missing b64_json/url)' })
+    }
+
+    return res.json({
+      success: true,
+      url: uploaded.secure_url,
+      public_id: uploaded.public_id
+    })
+  } catch (err) {
+    const openAiMsg = err?.response?.data?.error?.message || err?.response?.data?.message
+    console.error('[AI] generateDesignImage error:', err?.response?.data || err?.message || err)
+    return res.status(500).json({
+      success: false,
+      message: openAiMsg || err?.message || 'Failed to generate design image'
+    })
   }
 }

@@ -21,8 +21,23 @@ a.active hr{
   font-style: normal;
 }
 
+html, body {
+  height: 100%;
+  overflow-y: scroll;
+  overflow-x: hidden;
+}
+
 ::-webkit-scrollbar{
-  display: none;
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb{
+  background: rgba(0,0,0,0.25);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track{
+  background: transparent;
 }
 
 @media (max-width:640px){
@@ -31,3 +46,4 @@ a.active hr{
     color: white;
   }
 }
+

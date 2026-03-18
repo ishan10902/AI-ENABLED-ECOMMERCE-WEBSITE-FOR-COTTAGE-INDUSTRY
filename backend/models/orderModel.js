@@ -10,7 +10,10 @@ const orderSchema = new mongoose.Schema({
     payment: {type: Boolean, required: true, default:false},
     paymentStatus: {type: String, required: false, default: 'pending'},
     date: {type: Number, required:true},
-    
+    // Plastic Cover Recycling
+    plasticCovers: { type: Number, default: 1 },
+    coversReturned: { type: Number, default: 0 },
+    coverReturnedAt: { type: Date, default: null },
 
 },{timestamps:true})
 

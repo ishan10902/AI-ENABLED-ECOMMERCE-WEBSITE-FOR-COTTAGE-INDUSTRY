@@ -17,9 +17,25 @@ const userSchema = new mongoose.Schema({
             country: { type: String, required: false },
             phone: { type: String, required: false },
         }
+    ],
+    lastSpinDate: { type: Date, default: null },
+    // Plastic Cover Recycling System
+    ecoPoints: { type: Number, default: 0 },
+    coversReceived: { type: Number, default: 0 },
+    coversReturned: { type: Number, default: 0 },
+    coupons: [
+        {
+            code: { type: String, required: true },
+            reward: { type: String, required: true },
+            discount: { type: Number, default: 0 }, // percentage, 0 = free shipping
+            isFreeShipping: { type: Boolean, default: false },
+            expiresAt: { type: Date, required: true },
+            used: { type: Boolean, default: false },
+            createdAt: { type: Date, default: Date.now }
+        }
     ]
 }, { minimize: false })
 
-const userModel = mongoose.models.user || mongoose.model('user',userSchema);
+const userModel = mongoose.models.user || mongoose.model('user', userSchema);
 
 export default userModel

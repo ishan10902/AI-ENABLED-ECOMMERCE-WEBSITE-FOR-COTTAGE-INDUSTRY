@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+﻿import React, { useState } from 'react'
 import uploadarea from '../assets/upload_area.png'
 import axios from 'axios'
 import { backendUrl } from '../App'
@@ -20,8 +20,12 @@ const Add = ({token}) => {
   const [category,setCategory]=useState("Handicrafts");
   const [bestseller,setBestseller]=useState(false);
   const [sizes,setSizes]=useState([]);
-
-
+  const [customizationEnabled, setCustomizationEnabled] = useState(false)
+  const [customColors, setCustomColors] = useState('')
+  const [customPatterns, setCustomPatterns] = useState('')
+  const [customMaxTextLength, setCustomMaxTextLength] = useState('0')
+  const [customAllowImage, setCustomAllowImage] = useState(false)
+  const [customMaskUrl, setCustomMaskUrl] = useState('')
   const onSubmitHandler = async (e) =>{
     e.preventDefault();
 
@@ -35,6 +39,15 @@ const Add = ({token}) => {
       formData.append("category",category)
       formData.append("bestseller",bestseller)
       formData.append("sizes",JSON.stringify(sizes))
+      // customization fields
+      formData.append('customizationEnabled', customizationEnabled)
+      if (customizationEnabled) {
+        formData.append('customizationColors', customColors)
+        formData.append('customizationPatterns', customPatterns)
+        formData.append('customizationMaxTextLength', customMaxTextLength)
+        formData.append('customizationAllowImage', customAllowImage)
+        if (customMaskUrl) formData.append('customizationMaskUrl', customMaskUrl)
+      }
 
       image1 && formData.append("image1",image1)
       image2 && formData.append("image2",image2)
@@ -52,6 +65,12 @@ const Add = ({token}) => {
         setImage3(false)
         setImage4(false)
         setPrice('')
+        setCustomizationEnabled(false)
+        setCustomColors('')
+        setCustomPatterns('')
+        setCustomMaxTextLength('0')
+        setCustomAllowImage(false)
+        setCustomMaskUrl('')
       }
       else
       {
@@ -134,6 +153,38 @@ const Add = ({token}) => {
         </div>
       </div>
 
+
+      <div className='w-full border-t pt-3'>
+        <div className='flex items-center gap-2'>
+          <input id='customizationEnabled' type='checkbox' checked={customizationEnabled} onChange={(e)=>setCustomizationEnabled(e.target.checked)} />
+          <label htmlFor='customizationEnabled' className='cursor-pointer'>Enable Product Customization</label>
+        </div>
+        {customizationEnabled && (
+          <div className='grid sm:grid-cols-2 gap-3 mt-3 max-w-[600px]'>
+            <div>
+              <p className='mb-1'>Available Colors (comma separated)</p>
+              <input className='w-full px-3 py-2 border' type='text' value={customColors} onChange={(e)=>setCustomColors(e.target.value)} placeholder='e.g., red, blue, green' />
+            </div>
+            <div>
+              <p className='mb-1'>Available Patterns/Styles (optional)</p>
+              <input className='w-full px-3 py-2 border' type='text' value={customPatterns} onChange={(e)=>setCustomPatterns(e.target.value)} placeholder='e.g., stripes, floral' />
+            </div>
+            <div>
+              <p className='mb-1'>Max Text Length</p>
+              <input className='w-full px-3 py-2 border' type='number' min='0' value={customMaxTextLength} onChange={(e)=>setCustomMaxTextLength(e.target.value)} />
+            </div>
+            <div className='flex items-center gap-2'>
+              <input id='allowImage' type='checkbox' checked={customAllowImage} onChange={()=>setCustomAllowImage(v=>!v)} />
+              <label htmlFor='allowImage' className='cursor-pointer'>Allow Image Upload</label>
+            </div>
+            <div className='sm:col-span-2'>
+              <p className='mb-1'>Mask URL (transparent PNG/SVG)</p>
+              <input className='w-full px-3 py-2 border' type='text' value={customMaskUrl} onChange={(e)=>setCustomMaskUrl(e.target.value)} placeholder='https://.../mask.png' />
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className='flex gap-2 mt-2'>
         <input onChange={()=>setBestseller(prev => !prev)} checked={bestseller} type="checkbox" id='bestseller' />
         <label className='cursor-pointer' htmlFor="bestseller">Add to bestseller</label>
@@ -145,3 +196,4 @@ const Add = ({token}) => {
 }
 
 export default Add
+

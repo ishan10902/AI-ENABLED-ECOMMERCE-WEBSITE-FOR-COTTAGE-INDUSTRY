@@ -9,14 +9,13 @@ const Orders = ({ token }) => {
   const [orders, setOrders] = useState([]);
 
   const fetchAllOrders = async () => {
-    if (!token)
-      {
-        return null;
+    if (!token) {
+      return null;
 
-      } 
+    }
 
     try {
-      const response = await axios.post(backendUrl + '/api/order/list',{},{headers:{token}})
+      const response = await axios.post(backendUrl + '/api/order/list', {}, { headers: { token } })
       if (response.data.success) {
         setOrders(response.data.orders.reverse());
       } else {
@@ -29,7 +28,7 @@ const Orders = ({ token }) => {
 
   const statusHandler = async (event, orderId) => {
     try {
-      const response = await axios.post(backendUrl + '/api/order/status',{orderId, status:event.target.value}, {headers:{token}})
+      const response = await axios.post(backendUrl + '/api/order/status', { orderId, status: event.target.value }, { headers: { token } })
       if (response.data.success) {
         toast.success('Order status updated');
         await fetchAllOrders();
@@ -54,20 +53,96 @@ const Orders = ({ token }) => {
             key={index}
             className="grid grid-cols-1 sm:grid-cols-[0.5fr_2fr_1fr] lg:grid-cols-[0.5fr_2fr_1fr_1fr_1fr] gap-3 items-start border-2 border-gray-300 p-5 md:p-8 my-3 md:my-4 text-xs sm:text-sm text-gray-700"
           >
-            <img
-              className="w-16 h-16 object-cover rounded-md border"
-              src={(order?.items?.[0]?.image?.[0]) || assets.parcel_icon}
-              alt={order?.items?.[0]?.name || 'Product'}
-            />
+            <div className="relative w-16 h-16 rounded-md border overflow-hidden bg-white">
+              <img
+                className="absolute inset-0 w-full h-full object-contain"
+                src={(order?.items?.[0]?.image?.[0]) || assets.parcel_icon}
+                alt={order?.items?.[0]?.name || 'Product'}
+              />
+              {order?.items?.[0]?.customization?.color && (order?.items?.[0]?.customization?.maskUrl ? (
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    backgroundColor: order.items[0].customization.color,
+                    opacity: 0.85,
+                    WebkitMaskImage: `url(${order.items[0].customization.maskUrl})`,
+                    maskImage: `url(${order.items[0].customization.maskUrl})`,
+                    WebkitMaskRepeat: 'no-repeat',
+                    maskRepeat: 'no-repeat',
+                    WebkitMaskPosition: 'center',
+                    maskPosition: 'center',
+                    WebkitMaskSize: 'contain',
+                    maskSize: 'contain'
+                  }}
+                />
+              ) : (
+                <div
+                  className="absolute inset-0 mix-blend-multiply pointer-events-none"
+                  style={{ backgroundColor: order.items[0].customization.color, opacity: 0.6 }}
+                />
+              ))}
+              {order?.items?.[0]?.customization?.imageUrl && (() => {
+                const thumbnailSize = 64
+                const scale = typeof order.items[0].customization.imageScale === 'number' ? order.items[0].customization.imageScale : 1
+                // Keep overlay small: base is 30% of thumbnail, max 40%
+                const sizePx = Math.min((thumbnailSize * 0.3) * Math.max(scale, 1), thumbnailSize * 0.4)
+                return (
+                  <img
+                    src={order.items[0].customization.imageUrl}
+                    alt="Uploaded"
+                    className="absolute pointer-events-none object-contain"
+                    style={{
+                      left: `${typeof order.items[0].customization.imageX === 'number' ? order.items[0].customization.imageX : 50}%`,
+                      top: `${typeof order.items[0].customization.imageY === 'number' ? order.items[0].customization.imageY : 50}%`,
+                      width: `${sizePx}px`,
+                      height: `${sizePx}px`,
+                      transform: `translate(-50%, -50%) rotate(${typeof order.items[0].customization.imageRotate === 'number' ? order.items[0].customization.imageRotate : 0}deg)`,
+                      transformOrigin: 'center center',
+                      opacity: 0.95
+                    }}
+                  />
+                )
+              })()}
+              {order?.items?.[0]?.customization?.text && (
+                <div
+                  className={`absolute font-semibold text-center px-1 ${order.items[0].customization.fontStyle === 'serif' ? 'font-serif' : order.items[0].customization.fontStyle === 'mono' ? 'font-mono' : ''}`}
+                  style={{
+                    left: `${typeof order.items[0].customization.textX === 'number' ? order.items[0].customization.textX : 50}%`,
+                    top: `${typeof order.items[0].customization.textY === 'number' ? order.items[0].customization.textY : 50}%`,
+                    transform: 'translate(-50%, -50%)',
+                    fontSize: `${typeof order.items[0].customization.textSize === 'number' ? order.items[0].customization.textSize : 14}px`,
+                    color: order.items[0].customization.textColor || '#111827',
+                    lineHeight: 1.1,
+                    maxWidth: '90%'
+                  }}
+                >
+                  {order.items[0].customization.text}
+                </div>
+              )}
+              {order?.items?.[0]?.customization?.designUrl && (
+                <img
+                  src={order.items[0].customization.designUrl}
+                  alt="Design"
+                  className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                  style={{ opacity: 0.95 }}
+                />
+              )}
+            </div>
             <div>
               <div>
                 {order.items.map((item, idx) => (
                   <p className="py-0.5" key={idx}>
                     {item.name} x {item.quantity}{' '}
-                    {idx === order.items.length - 1 ? (
-                      <span>{item.size}</span>
-                    ) : (
-                      <span>, </span>
+                    <span>({item.size})</span>
+                    {item.customization && (item.customization.color || item.customization.pattern || item.customization.text || item.customization.imageUrl) && (
+                      <span className="block text-[11px] text-gray-600 ml-1">
+                        {item.customization.color && <span>Color: {item.customization.color} </span>}
+                        {item.customization.pattern && <span>• Pattern: {item.customization.pattern} </span>}
+                        {item.customization.text && <span>• Text: {item.customization.text} </span>}
+                        {item.customization.imageUrl && (
+                          <span>• Image: <a className='underline' href={item.customization.imageUrl} target='_blank' rel='noreferrer'>view</a></span>
+                        )}
+                      </span>
                     )}
                   </p>
                 ))}
@@ -99,9 +174,9 @@ const Orders = ({ token }) => {
               className="p-2 font-semibold"
             >
               <option value="Order Placed">Order Placed</option>
-              <option value="Packing">Packing</option>
+              <option value="Packed">Packed</option>
               <option value="Shipped">Shipped</option>
-              <option value="Out for delivery">Out for delivery</option>
+              <option value="Out for Delivery">Out for Delivery</option>
               <option value="Delivered">Delivered</option>
             </select>
           </div>

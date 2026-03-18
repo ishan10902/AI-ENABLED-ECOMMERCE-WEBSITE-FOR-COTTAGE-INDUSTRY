@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+﻿import { createContext, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -22,23 +22,63 @@ const ShopContextProvider =(props)=>{
 
 
 
-    const addToCart=async (itemId,size) =>{
+    const addToCart=async (itemId,size, customization) =>{
         if(!size){
             toast.error('Select Product Size');
             return;
         }
+        // Build minimal-impact composite key if customization present
+        let key = size
+        if (customization && typeof customization === "object") {
+            const parts = []
+            if (customization.color) parts.push(`c:${customization.color}`)
+            if (customization.pattern) parts.push(`p:${customization.pattern}`)
+            if (customization.text) {
+                try {
+                    const b64 = btoa(unescape(encodeURIComponent(customization.text))).slice(0,24)
+                    parts.push(`t:${b64}`)
+                } catch (e) {}
+            }
+            if (typeof customization.textX === 'number') parts.push(`tx:${Math.round(customization.textX)}`)
+            if (typeof customization.textY === 'number') parts.push(`ty:${Math.round(customization.textY)}`)
+            if (typeof customization.textSize === 'number') parts.push(`ts:${Math.round(customization.textSize)}`)
+            if (customization.textColor) {
+                try {
+                    parts.push(`tc:${encodeURIComponent(String(customization.textColor)).slice(0,32)}`)
+                } catch (e) {}
+            }
+            if (customization.fontStyle) {
+                try {
+                    parts.push(`tf:${encodeURIComponent(String(customization.fontStyle)).slice(0,16)}`)
+                } catch (e) {}
+            }
+            if (customization.designUrl) {
+                try {
+                    parts.push(`d:${encodeURIComponent(String(customization.designUrl)).slice(0,400)}`)
+                } catch (e) {}
+            }
+            if (customization.imageUrl) {
+                const tag = customization.imageUrl
+                parts.push(`i:${tag}`)
+            }
+            if (typeof customization.imageX === 'number') parts.push(`ix:${Math.round(customization.imageX)}`)
+            if (typeof customization.imageY === 'number') parts.push(`iy:${Math.round(customization.imageY)}`)
+            if (typeof customization.imageScale === 'number') parts.push(`is:${Math.round(customization.imageScale * 100)}`)
+            if (typeof customization.imageRotate === 'number') parts.push(`ir:${Math.round(customization.imageRotate)}`)
+            if (parts.length) key = `${size}|${parts.join('|')}`
+        }
         let cartData=structuredClone(cartItems);
         if(cartData[itemId]){
-            if(cartData[itemId][size]){
-                cartData[itemId][size]+=1;
+            if(cartData[itemId][key]){
+                cartData[itemId][key]+=1;
             }
             else{
-                cartData[itemId][size]=1;
+                cartData[itemId][key]=1;
             }
         }
         else{
             cartData[itemId]={};
-            cartData[itemId][size]=1;
+            cartData[itemId][key]=1;
         }
         setCartItems(cartData);
 
@@ -52,7 +92,7 @@ const ShopContextProvider =(props)=>{
 
         if (token) {
             try {
-                await axios.post(backendUrl + '/api/cart/add', {itemId,size},{headers:{token}})
+                await axios.post(backendUrl + '/api/cart/add', {itemId,size:key},{headers:{token}})
                 
             } catch (error) {
                 console.log(error)
@@ -85,6 +125,7 @@ const ShopContextProvider =(props)=>{
     const updateQuantity=async (itemId,size,quantity)=>{
         let cartData=structuredClone(cartItems);
 
+        if (!cartData[itemId]) cartData[itemId] = {}
         cartData[itemId][size]=quantity;
 
         setCartItems(cartData)

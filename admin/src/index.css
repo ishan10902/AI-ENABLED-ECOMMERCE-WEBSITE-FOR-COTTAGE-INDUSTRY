@@ -9,6 +9,25 @@
     font-family: Outfit;
 }
 
+html, body {
+    height: 100%;
+    overflow-y: scroll;
+    overflow-x: hidden;
+}
+
+::-webkit-scrollbar{
+    width: 10px;
+}
+
+::-webkit-scrollbar-thumb{
+    background: rgba(0,0,0,0.25);
+    border-radius: 8px;
+}
+
+::-webkit-scrollbar-track{
+    background: transparent;
+}
+
 
 select,input,textarea{
     border: 1px solid #c2c2c2;

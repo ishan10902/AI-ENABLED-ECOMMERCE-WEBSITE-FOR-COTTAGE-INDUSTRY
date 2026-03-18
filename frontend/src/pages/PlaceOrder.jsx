@@ -18,6 +18,12 @@ const PlaceOrder = () => {
   const [addresses, setAddresses] = useState([])
   const [loadingAddresses, setLoadingAddresses] = useState(false)
 
+  // Coupon state
+  const [couponCode, setCouponCode] = useState('')
+  const [appliedCoupon, setAppliedCoupon] = useState(null) // { code, reward, discount, isFreeShipping }
+  const [applyingCoupon, setApplyingCoupon] = useState(false)
+  const [couponError, setCouponError] = useState(null) // { type: 'used'|'expired'|'invalid', message }
+
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -86,9 +92,50 @@ const PlaceOrder = () => {
     }
   }
 
+  const onApplyCoupon = async () => {
+    if (!couponCode.trim()) return toast.error('Please enter a coupon code')
+    if (!token) return toast.error('Please log in to apply a coupon')
+    setCouponError(null)
+    setApplyingCoupon(true)
+    try {
+      const res = await axios.post(backendUrl + '/api/spin/apply', { code: couponCode.trim() }, { headers: { token } })
+      if (res?.data?.success) {
+        setAppliedCoupon(res.data.coupon)
+        setCouponError(null)
+        toast.success(`Coupon applied! ${res.data.coupon.isFreeShipping ? 'Free Shipping' : res.data.coupon.discount + '% off'} 🎉`)
+      } else {
+        const type = res.data.alreadyUsed ? 'used' : res.data.expired ? 'expired' : 'invalid'
+        setCouponError({ type, message: res.data.message || 'Invalid coupon code' })
+        toast.error(res?.data?.message || 'Invalid coupon code')
+      }
+    } catch (err) {
+      console.error(err)
+      setCouponError({ type: 'invalid', message: err.message })
+      toast.error(err.message)
+    } finally {
+      setApplyingCoupon(false)
+    }
+  }
+
   const onSubmitHandler = async (event) => {
     event.preventDefault();
     try {
+      if (token) {
+        try {
+          await axios.post(backendUrl + '/api/user/addresses', { address: formData }, { headers: { token } })
+        } catch (e) {
+          console.error('Save address error', e)
+        }
+      }
+
+      // Compute discount
+      const baseAmount = getCartAmount()
+      const discountAmount = appliedCoupon
+        ? (appliedCoupon.isFreeShipping ? 0 : Math.round(baseAmount * appliedCoupon.discount / 100))
+        : 0
+      const effectiveDelivery = (appliedCoupon?.isFreeShipping) ? 0 : delivery_fee
+      const finalAmount = baseAmount - discountAmount + effectiveDelivery
+
       let orderItems = []
 
       for (const items in cartItems) {
@@ -96,12 +143,72 @@ const PlaceOrder = () => {
           if (cartItems[items][item] > 0) {
             const itemInfo = structuredClone(products.find(product => product._id === items))
             if (itemInfo) {
-              itemInfo.size = item
+              const productMaskUrl = (typeof itemInfo?.customization?.maskUrl === 'string' ? itemInfo.customization.maskUrl : '').trim()
+              // decode composite key: baseSize|c:red|p:floral|t:<b64>|i:<url or tag>
+              const parts = String(item).split('|')
+              const baseSize = parts[0]
+              const meta = parts.slice(1)
+              const metaMap = {}
+              meta.forEach(m => {
+                const idx = m.indexOf(':')
+                if (idx > 0) {
+                  const k = m.slice(0, idx)
+                  const v = m.slice(idx + 1)
+                  metaMap[k] = v
+                }
+              })
+              let textDecoded
+              if (metaMap['t']) {
+                try {
+                  textDecoded = decodeURIComponent(escape(atob(metaMap['t'])))
+                } catch (e) {
+                  textDecoded = undefined
+                }
+              }
+              const textX = metaMap['tx'] !== undefined ? Number(metaMap['tx']) : undefined
+              const textY = metaMap['ty'] !== undefined ? Number(metaMap['ty']) : undefined
+              const textSize = metaMap['ts'] !== undefined ? Number(metaMap['ts']) : undefined
+              let textColor
+              if (metaMap['tc']) {
+                try {
+                  textColor = decodeURIComponent(metaMap['tc'])
+                } catch (e) {
+                  textColor = metaMap['tc']
+                }
+              }
+              let fontStyle
+              if (metaMap['tf']) {
+                try {
+                  fontStyle = decodeURIComponent(metaMap['tf'])
+                } catch (e) {
+                  fontStyle = metaMap['tf']
+                }
+              }
+              let designUrl
+              if (metaMap['d']) {
+                try {
+                  designUrl = decodeURIComponent(metaMap['d'])
+                } catch (e) {
+                  designUrl = metaMap['d']
+                }
+              }
+              itemInfo.size = baseSize
+              itemInfo.customization = {
+                color: metaMap['c'],
+                pattern: metaMap['p'],
+                text: textDecoded,
+                textX: Number.isFinite(textX) ? textX : undefined,
+                textY: Number.isFinite(textY) ? textY : undefined,
+                textSize: Number.isFinite(textSize) ? textSize : undefined,
+                textColor,
+                fontStyle,
+                designUrl,
+                imageUrl: metaMap['i'],
+                maskUrl: productMaskUrl
+              }
               itemInfo.quantity = cartItems[items][item]
               orderItems.push(itemInfo)
-
             }
-
           }
         }
       }
@@ -111,13 +218,17 @@ const PlaceOrder = () => {
       let orderData = {
         address: formData,
         items: orderItems,
-        amount: getCartAmount() + delivery_fee
+        amount: finalAmount
       };
 
       switch (method) {
         case 'cod':
           const response = await axios.post(backendUrl + '/api/order/place', orderData, { headers: { token } });
           if (response.data.success) {
+            // Redeem coupon if applied
+            if (appliedCoupon && token) {
+              try { await axios.post(backendUrl + '/api/spin/redeem', { code: appliedCoupon.code }, { headers: { token } }) } catch (e) { /* non-blocking */ }
+            }
             setCartItems({});
             navigate('/orders');
           } else {
@@ -226,9 +337,105 @@ const PlaceOrder = () => {
       <div className='mt-8'>
         <div className='mt-8 min-w-80'>
           <CartTotal />
-
         </div>
-        <div className='mt-12'>
+
+        {/* Coupon Section */}
+        <div className='mt-6 border rounded-xl p-4 bg-gradient-to-r from-purple-50 to-green-50'>
+          <p className='text-sm font-semibold text-gray-800 mb-3 flex items-center gap-2'>
+            🎡♻️ <span>Have a Spin Wheel or Eco Coupon?</span>
+          </p>
+          {appliedCoupon ? (
+            <div className='flex flex-col gap-2'>
+              <div className='flex items-center justify-between bg-purple-600 text-white rounded-lg px-4 py-3'>
+                <div>
+                  <p className='font-bold text-sm'>{appliedCoupon.reward} Applied!</p>
+                  <p className='text-xs opacity-80 font-mono tracking-widest mt-0.5'>{appliedCoupon.code}</p>
+                </div>
+                <button
+                  type='button'
+                  onClick={() => { setAppliedCoupon(null); setCouponCode(''); setCouponError(null) }}
+                  className='text-white/70 hover:text-white text-xs underline'
+                >Remove</button>
+              </div>
+              {/* Discount breakdown */}
+              <div className='flex items-center justify-between bg-green-50 border border-green-200 rounded-lg px-4 py-2.5'>
+                <div className='flex items-center gap-2 text-green-700'>
+                  <span className='text-base'>🏷️</span>
+                  <span className='text-sm font-semibold'>
+                    {appliedCoupon.isFreeShipping ? 'Shipping Discount' : `${appliedCoupon.discount}% Discount`}
+                  </span>
+                </div>
+                <span className='text-green-700 font-bold text-sm'>
+                  {appliedCoupon.isFreeShipping
+                    ? '- Free Shipping'
+                    : `- ₹${Math.round(getCartAmount() * appliedCoupon.discount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
+                </span>
+              </div>
+              {/* Final price after deduction */}
+              <div className='flex items-center justify-between bg-purple-50 border border-purple-200 rounded-lg px-4 py-3'>
+                <span className='text-sm font-semibold text-purple-800'>💰 You Pay</span>
+                <div className='text-right'>
+                  <span className='text-purple-800 font-extrabold text-base'>
+                    ₹{(() => {
+                      const base = getCartAmount()
+                      const discount = appliedCoupon.isFreeShipping ? 0 : Math.round(base * appliedCoupon.discount / 100)
+                      const shipping = appliedCoupon.isFreeShipping ? 0 : delivery_fee
+                      return (base - discount + shipping).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                    })()}
+                  </span>
+                  {!appliedCoupon.isFreeShipping && (
+                    <p className='text-xs text-purple-500 mt-0.5'>incl. ₹{delivery_fee} shipping</p>
+                  )}
+                  {appliedCoupon.isFreeShipping && (
+                    <p className='text-xs text-green-600 mt-0.5'>Free shipping applied ✓</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className='flex flex-col gap-2'>
+              <div className='flex gap-2'>
+                <input
+                  type='text'
+                  value={couponCode}
+                  onChange={e => { setCouponCode(e.target.value.toUpperCase()); setCouponError(null) }}
+                  placeholder='Enter coupon code'
+                  className={`border rounded-lg px-3 py-2 text-sm flex-1 focus:outline-none focus:ring-2 font-mono ${couponError ? 'border-red-400 focus:ring-red-300' : 'border-purple-200 focus:ring-purple-400'}`}
+                />
+                <button
+                  type='button'
+                  onClick={onApplyCoupon}
+                  disabled={applyingCoupon}
+                  className='bg-purple-600 hover:bg-purple-700 text-white text-sm px-4 py-2 rounded-lg font-semibold disabled:opacity-60 whitespace-nowrap'
+                >
+                  {applyingCoupon ? '…' : 'Apply'}
+                </button>
+              </div>
+              {/* Inline error message */}
+              {couponError && (
+                <div className={`flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm ${couponError.type === 'used' ? 'bg-red-50 border border-red-200 text-red-700' : couponError.type === 'expired' ? 'bg-orange-50 border border-orange-200 text-orange-700' : 'bg-red-50 border border-red-200 text-red-600'}`}>
+                  <span className='mt-0.5 shrink-0'>
+                    {couponError.type === 'used' ? '🚫' : couponError.type === 'expired' ? '⏰' : '❌'}
+                  </span>
+                  <div>
+                    <p className='font-semibold text-xs mb-0.5'>
+                      {couponError.type === 'used' ? 'Coupon Already Used' : couponError.type === 'expired' ? 'Coupon Expired' : 'Invalid Coupon'}
+                    </p>
+                    <p className='text-xs leading-snug'>{couponError.message}</p>
+                    {(couponError.type === 'used' || couponError.type === 'expired') && (
+                      <div className='flex gap-3 mt-1'>
+                        <a href='/spin' className='text-xs underline opacity-80 hover:opacity-100 block'>🎡 Spin again →</a>
+                        <a href='/eco' className='text-xs underline opacity-80 hover:opacity-100 block'>♻️ Eco Tracker →</a>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className='mt-8'>
           <Title text1={'PAYMENT'} text2={'METHOD'} />
           {/*payment method selection */}
           <div className='flex gap-3 flex-col lg:flex-row'>
